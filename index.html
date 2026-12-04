@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>원단 창고</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:"Malgun Gothic",system-ui,sans-serif;background:#f1f5f9;color:#0f172a;font-size:16px;padding-bottom:84px}
+  header{background:#0f172a;color:#fff;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+  header button{background:none;border:1px solid #475569;color:#e2e8f0;border-radius:6px;padding:6px 10px;font-size:13px}
+  main{max-width:900px;margin:0 auto;padding:12px}
+  h2{font-size:18px;margin:4px 0 10px}
+  nav{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid #cbd5e1;display:grid;grid-template-columns:repeat(5,1fr)}
+  nav button{border:0;background:none;padding:10px 0 14px;font-size:13px;color:#64748b}
+  nav button b{display:block;font-size:22px;line-height:1.2}
+  nav button.on{color:#1d4ed8;font-weight:700}
+  .card{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:12px;margin-bottom:10px}
+  input,select{width:100%;font-size:17px;padding:12px;border:1px solid #cbd5e1;border-radius:8px;background:#fff}
+  label{display:block;font-size:13px;font-weight:700;color:#475569;margin:10px 0 4px}
+  .btn{display:block;width:100%;border:0;border-radius:10px;padding:15px;font-size:17px;font-weight:700;background:#0f172a;color:#fff;margin-top:12px}
+  .btn.blue{background:#1d4ed8}.btn.line{background:#fff;color:#0f172a;border:1px solid #94a3b8}
+  .btn:disabled{opacity:.5}
+  .row{display:flex;gap:8px}.row>*{flex:1}
+  .chips{display:flex;flex-wrap:wrap;gap:6px}
+  .chips button{border:1px solid #cbd5e1;background:#fff;border-radius:20px;padding:10px 16px;font-size:15px}
+  .chips button.on{background:#1d4ed8;border-color:#1d4ed8;color:#fff}
+  .item{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;text-align:left;font:inherit;color:inherit}
+  .muted{color:#64748b;font-size:13px}.big{font-size:20px;font-weight:700;white-space:nowrap}
+  .tag{background:#0f172a;color:#fff;border-radius:4px;padding:1px 6px;font-size:12px}
+  .rack{display:grid;gap:0 4px;border:solid #64748b;border-width:0 4px;background:#e2e8f0;padding:0 4px;margin-bottom:14px}
+  .rack button{border:0;border-bottom:4px solid #f97316;background:#fff;border-radius:6px 6px 0 0;margin-top:4px;padding:10px 2px;font:inherit;color:inherit}
+  .rack button.empty{color:#94a3b8;background:#f8fafc}
+  #toast{position:fixed;left:12px;right:12px;bottom:92px;padding:14px;border-radius:10px;color:#fff;font-weight:700;display:none;z-index:9;text-align:center}
+  #busy{position:fixed;inset:0;background:rgba(255,255,255,.6);display:none;align-items:center;justify-content:center;font-weight:700;z-index:10}
+  #labels{display:flex;flex-wrap:wrap;gap:3mm}
+  .label{width:62mm;height:36mm;border:1px dashed #94a3b8;background:#fff;display:flex;align-items:center;gap:2mm;padding:2mm;overflow:hidden;break-inside:avoid}
+  .label img{width:27mm;height:27mm;flex:none}
+  .label div{font-size:8pt;line-height:1.35;min-width:0;overflow-wrap:anywhere}
+  .label b{font-size:10.5pt;display:block;margin-bottom:1mm}
+  @media print{header,nav,#toast,.noprint{display:none!important}body{background:#fff;padding:0}main{max-width:none;padding:0}@page{margin:8mm}}
+</style>
+</head>
+<body>
+<header><strong>원단 창고</strong><span><span id="who" class="muted"></span> <button id="reload">새로고침</button> <button id="logout">로그아웃</button></span></header>
+<main id="view"></main>
+<nav id="nav"></nav>
+<div id="toast" role="status"></div>
+<div id="busy">처리 중…</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script>
+var BOOT = (function(){var q=new URLSearchParams(location.search);return {roll:q.get('roll')||'',loc:q.get('loc')||'',url:location.origin+location.pathname,api:'https://script.google.com/macros/s/AKfycbwbPtI82yZ8ns8LQhjRCDW_ChmlGG9CLkm6D_XIWCTJMFu01vTdF327hjlTdUQw2zf6/exec'}})();
+var D = null, pin = '', page = { name: 'map' };
+var store = { get: function () { try { return localStorage.getItem('wmsPin') || ''; } catch (e) { return ''; } },
+              set: function (v) { try { localStorage.setItem('wmsPin', v); } catch (e) {} } };
+
+function $(s) { return document.querySelector(s); }
+function esc(v) { return String(v).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
+function yd(n) { return Number(n).toLocaleString('ko-KR', { maximumFractionDigits: 2 }); }
+function sum(rs) { return rs.reduce(function (a, r) { return a + Math.round(r.qty * 100); }, 0) / 100; }
+function norm(s) { return String(s).toLowerCase().replace(/[\s-]/g, ''); }
+function newKey() { return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10); }
+function color(code) { return D.colors.filter(function (c) { return c.code === code; })[0] || { name: '', old: '' }; }
+function stock() { return D.rolls.filter(function (r) { return r.qty > 0; }); }
+
+function toast(msg, bad) {
+  var t = $('#toast');
+  t.textContent = msg; t.style.background = bad ? '#b91c1c' : '#047857'; t.style.display = 'block';
+  clearTimeout(t.timer); t.timer = setTimeout(function () { t.style.display = 'none'; }, bad ? 6000 : 3500);
+}
+function call(fn, args, ok) {
+  $('#busy').style.display = 'flex';
+  var success = function (res) { $('#busy').style.display = 'none'; ok(res); };
+  var failure = function (e) {
+    $('#busy').style.display = 'none';
+    var m = String(e.message || e).replace(/^(Error|Exception):\s*/, '');
+    toast(m, true);
+    if (/PIN/.test(m)) { pin = ''; store.set(''); D = null; render(); }
+  };
+  if (BOOT.api) return post(fn, args).then(success, failure);
+  var runner = google.script.run.withSuccessHandler(success).withFailureHandler(failure);
+  runner[fn].apply(runner, args);
+}
+/* 공개 웹페이지: 구글 로그인 정보(쿠키) 없이 데이터만 요청한다. text/plain 이라 사전요청(CORS preflight)이 없다. */
+function post(fn, args) {
+  return fetch(BOOT.api, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: fn, args: args }) })
+    .then(function (r) { return r.json(); })
+    .catch(function () { throw new Error('서버에 연결하지 못했습니다. 인터넷을 확인하고 이력부터 확인하세요.'); })
+    .then(function (j) { if (!j.ok) throw new Error(j.error); return j.data; });
+}
+function load(done) { call('apiLoad', [pin], function (res) { D = res; store.set(pin); (done || render)(); }); }
+function go(name, extra) { page = Object.assign({ name: name }, extra || {}); render(); window.scrollTo(0, 0); }
+
+/* ── 공통 조각 ── */
+function rollItem(r) {
+  return '<button class="card item" data-roll="' + esc(r.no) + '"><span><b>' + esc(r.color) + '</b> <span class="muted">' + esc(color(r.color).name) +
+    '</span><br><span class="muted">' + esc(r.no) + '</span> <span class="tag">' + esc(r.loc) + '</span></span><span class="big">' + yd(r.qty) + ' <small>YDS</small></span></button>';
+}
+function locOptions(except) {
+  return D.locs.filter(function (l) { return l.active && l.code !== except; }).map(function (l) { return '<option>' + esc(l.code) + '</option>'; }).join('');
+}
+function chips(name, list) {
+  return '<div class="chips" data-chips="' + name + '">' + list.map(function (v) { return '<button type="button">' + esc(v) + '</button>'; }).join('') + '</div><input type="hidden" id="' + name + '">';
+}
+
+/* ── 화면 ── */
+var PAGES = {
+  map: function () {
+    var racks = [];
+    D.locs.forEach(function (l) { if (racks.indexOf(l.rack) < 0) racks.push(l.rack); });
+    var all = stock();
+    return '<div class="card">보유 <b>' + all.length + '</b>롤 · <b>' + yd(sum(all)) + '</b> YDS</div>' + racks.map(function (rk) {
+      var slots = D.locs.filter(function (l) { return l.rack === rk && l.active; });
+      var bays = Math.max.apply(null, slots.map(function (l) { return l.bay; }));
+      var levels = Math.max.apply(null, slots.map(function (l) { return l.level; }));
+      return '<h2>RACK ' + esc(rk) + '</h2><div class="rack" style="grid-template-columns:repeat(' + bays + ',minmax(0,1fr))">' + slots.map(function (l) {
+        var here = all.filter(function (r) { return r.loc === l.code; });
+        return '<button data-loc="' + esc(l.code) + '" class="' + (here.length ? '' : 'empty') + '" style="grid-column:' + l.bay + ';grid-row:' + (levels - l.level + 1) + '"><b>' +
+          esc(l.code) + '</b><br><span class="muted">' + here.length + '롤</span><br>' + yd(sum(here)) + '<small>yd</small></button>';
+      }).join('') + '</div>';
+    }).join('');
+  },
+  loc: function () {
+    var here = stock().filter(function (r) { return r.loc === page.code; });
+    return '<h2>' + esc(page.code) + ' · ' + here.length + '롤 · ' + yd(sum(here)) + ' YDS</h2>' + (here.map(rollItem).join('') || '<div class="card">비어 있습니다.</div>');
+  },
+  find: function () {
+    return '<input id="q" placeholder="컬러코드 · 컬러명 · 옛 이름 · 롤번호 · 위치" value="' + esc(page.q || '') + '">' +
+      '<label class="row" style="align-items:center"><span><input type="checkbox" id="all" style="width:auto"> 소진 롤 포함</span></label><div id="list"></div>';
+  },
+  roll: function () {
+    var r = D.rolls.filter(function (x) { return x.no === page.no; })[0];
+    if (!r) return '<div class="card">롤 ' + esc(page.no) + ' 을(를) 찾을 수 없습니다.</div>';
+    var c = color(r.color);
+    var hist = D.tx.filter(function (t) { return t.no === r.no; }).map(function (t) {
+      return '<div class="card muted">' + esc(t.at.slice(0, 16)) + ' · <b>' + esc(t.type) + '</b> ' +
+        (t.type === '이동' ? esc(t.from + ' → ' + t.to) : yd(t.qty) + ' yd (잔량 ' + yd(t.after) + ')') + ' · ' + esc(t.reason) + ' · ' + esc(t.by) + '</div>';
+    }).join('');
+    var can = D.user.level >= 2 && r.qty > 0;
+    return '<div class="card"><div class="muted">' + esc(r.no) + '</div><h2>' + esc(r.color) + ' ' + esc(c.name) + '</h2>' +
+      '<div style="font-size:40px;font-weight:700">' + yd(r.qty) + ' <small style="font-size:16px">YDS</small></div>' +
+      '<div>위치 <span class="tag">' + esc(r.loc) + '</span> · 최초 ' + yd(r.initial) + ' YDS · 입고 ' + esc(r.received) + '</div>' +
+      (c.old ? '<div class="muted">옛 이름: ' + esc(c.old) + '</div>' : '') +
+      (can ? '<div class="row"><button class="btn blue" data-go="out">출고</button><button class="btn" data-go="move">위치 이동</button></div>' : '') +
+      '<div class="row">' + (D.user.level >= 3 ? '<button class="btn line" data-go="adjust">실사 조정</button>' : '') + '<button class="btn line" data-go="print">QR 라벨</button></div></div>' + hist;
+  },
+  out: function () {
+    var r = D.rolls.filter(function (x) { return x.no === page.no; })[0];
+    return '<h2>출고</h2>' + rollItem(r) + '<form class="card" data-form="out"><label>출고 수량 (YDS)</label><div class="row"><input id="yards" type="number" inputmode="decimal" step="0.01" min="0.01" required>' +
+      '<button type="button" class="btn line" style="margin:0;flex:0 0 90px" data-fill="' + r.qty + '">전량</button></div><label>사유</label>' + chips('reason', ['판매', '생산 사용', '샘플', '폐기']) +
+      '<label>참조번호 (선택)</label><input id="ref"><button class="btn blue">출고하기</button></form>';
+  },
+  move: function () {
+    var r = D.rolls.filter(function (x) { return x.no === page.no; })[0];
+    return '<h2>위치 이동</h2>' + rollItem(r) + '<form class="card" data-form="move"><label>옮길 위치</label>' +
+      chips('to', D.locs.filter(function (l) { return l.active && l.code !== r.loc; }).map(function (l) { return l.code; })) + '<button class="btn blue">이동하기</button></form>';
+  },
+  adjust: function () {
+    var r = D.rolls.filter(function (x) { return x.no === page.no; })[0];
+    return '<h2>실사 조정</h2>' + rollItem(r) + '<form class="card" data-form="adjust"><label>실제로 재 본 잔량 (YDS)</label><input id="actual" type="number" inputmode="decimal" step="0.01" min="0" required><label>사유</label><input id="reason" required><button class="btn blue">조정하기</button></form>';
+  },
+  in: function () {
+    if (D.user.level < 2) return '<div class="card">입고 권한이 없습니다.</div>';
+    var list = D.colors.filter(function (c) { return c.active; });
+    return '<h2>입고</h2><form class="card" data-form="in"><label>컬러</label><select id="color" required><option value="">선택</option>' +
+      list.map(function (c) { return '<option value="' + esc(c.code) + '">' + esc(c.code + ' ' + c.name) + '</option>'; }).join('') + '</select>' +
+      '<label>위치</label><select id="loc" required><option value="">선택</option>' + locOptions() + '</select>' +
+      '<div class="row"><div><label>롤당 YDS</label><input id="yards" type="number" inputmode="decimal" step="0.01" min="0.01" required></div><div><label>롤 개수</label><input id="count" type="number" min="1" max="50" value="1" required></div></div>' +
+      '<label>비고 (선택)</label><input id="note"><button class="btn blue">입고하기</button></form>' +
+      (D.user.level >= 3 ? '<form class="card" data-form="color"><b>새 컬러 등록</b><label>컬러코드</label><input id="code" required><label>컬러명</label><input id="name"><label>옛 이름 (선택)</label><input id="old"><button class="btn line">컬러 추가</button></form>' : '');
+  },
+  history: function () {
+    return '<h2>최근 이력</h2>' + (D.tx.map(function (t) {
+      return '<button class="card item" data-roll="' + esc(t.no) + '"><span><b>' + esc(t.type) + '</b> ' + esc(t.no) + '<br><span class="muted">' + esc(t.at.slice(0, 16) + ' · ' + t.reason + ' · ' + t.by) + '</span></span><span class="big">' +
+        (t.type === '이동' ? esc(t.from + '→' + t.to) : yd(t.qty)) + '</span></button>';
+    }).join('') || '<div class="card">이력이 없습니다.</div>');
+  },
+  labels: function () {
+    return '<div class="noprint"><h2>QR 라벨</h2><div class="card">롤 라벨: 휴대폰 카메라로 찍으면 그 롤이 열립니다.<div class="row"><button class="btn line" data-labels="all">보유 롤 전체</button><button class="btn line" data-labels="loc">위치 라벨 14칸</button></div></div></div>' +
+      (page.items ? '<button class="btn blue noprint" data-print="1" style="margin-bottom:12px">인쇄하기 (' + page.items.length + '장)</button><div id="labels">' + page.items.map(label).join('') + '</div>' : '');
+  }
+};
+function label(item) {
+  var q = qrcode(0, 'M');
+  q.addData(BOOT.url + '?' + item.type + '=' + encodeURIComponent(item.id));
+  q.make();
+  var r = item.type === 'roll' ? D.rolls.filter(function (x) { return x.no === item.id; })[0] : null;
+  return '<div class="label"><img alt="QR" src="' + q.createDataURL(6, 0) + '"><div>' +
+    (r ? '<b>' + esc(r.color) + '</b>' + esc(color(r.color).name) + '<br>' + esc(r.no) + '<br>입고 ' + esc(r.received) : '<b style="font-size:22pt">' + esc(item.id) + '</b>위치') + '</div></div>';
+}
+function rollLabels(nos) { return nos.map(function (n) { return { type: 'roll', id: n }; }); }
+
+var NAV = [['map', '▦', '지도'], ['find', '⌕', '찾기'], ['in', '＋', '입고'], ['history', '≡', '이력'], ['labels', '▣', '라벨']];
+
+function render() {
+  $('#nav').innerHTML = D ? NAV.map(function (n) { return '<button data-nav="' + n[0] + '" class="' + (page.name === n[0] ? 'on' : '') + '"><b>' + n[1] + '</b>' + n[2] + '</button>'; }).join('') : '';
+  $('#who').textContent = D ? D.user.name : '';
+  if (!D) {
+    $('#view').innerHTML = '<form class="card" data-form="login" style="margin-top:40px"><h2>PIN 번호</h2><input id="pin" type="password" inputmode="numeric" autocomplete="off" required><button class="btn blue">들어가기</button></form>';
+    return;
+  }
+  $('#view').innerHTML = PAGES[page.name]();
+  if (page.name === 'find') drawList();
+}
+function drawList() {
+  var key = norm($('#q').value), all = $('#all').checked;
+  page.q = $('#q').value;
+  var rows = (all ? D.rolls : stock()).filter(function (r) {
+    var c = color(r.color);
+    return !key || [r.no, r.color, c.name, c.old, r.loc].some(function (v) { return norm(v).indexOf(key) >= 0; });
+  });
+  $('#list').innerHTML = '<p class="muted" style="margin-bottom:8px">' + rows.length + '롤 · ' + yd(sum(rows)) + ' YDS</p>' + rows.slice(0, 200).map(rollItem).join('');
+}
+
+/* ── 이벤트 ── */
+function done(message, next) { return function (res) { D = res; toast(message); next(res); }; }
+var SUBMIT = {
+  login: function () { pin = $('#pin').value.trim(); load(start); },
+  out: function (key) {
+    var r = D.rolls.filter(function (x) { return x.no === page.no; })[0], y = $('#yards').value, why = $('#reason').value, ref = $('#ref').value.trim();
+    if (!why) return toast('사유를 선택하세요.', true);
+    if (!confirm(r.no + ' 에서 ' + y + ' YDS 출고할까요?\n(현재 ' + r.qty + ' YDS, 사유: ' + why + ')')) return;
+    call('apiOutbound', [pin, { key: key, no: r.no, yards: y, reason: ref ? why + ' (' + ref + ')' : why }], done('출고 완료', function () { go('roll', { no: r.no }); }));
+  },
+  move: function (key) {
+    var r = D.rolls.filter(function (x) { return x.no === page.no; })[0], to = $('#to').value;
+    if (!to) return toast('옮길 위치를 선택하세요.', true);
+    if (!confirm(r.no + ' : ' + r.loc + ' → ' + to + ' 이동할까요?')) return;
+    call('apiTransfer', [pin, { key: key, no: r.no, from: r.loc, to: to }], done('이동 완료', function () { go('roll', { no: r.no }); }));
+  },
+  adjust: function (key) {
+    var r = D.rolls.filter(function (x) { return x.no === page.no; })[0], actual = $('#actual').value;
+    if (!confirm(r.no + ' 잔량을 ' + r.qty + ' → ' + actual + ' YDS 로 조정할까요?')) return;
+    call('apiAdjust', [pin, { key: key, no: r.no, seen: r.qty, actual: actual, reason: $('#reason').value }], done('조정 완료', function () { go('roll', { no: r.no }); }));
+  },
+  in: function (key) {
+    var d = { key: key, color: $('#color').value, loc: $('#loc').value, yards: $('#yards').value, count: $('#count').value, note: $('#note').value };
+    if (!confirm(d.color + ' ' + d.yards + ' YDS × ' + d.count + '롤을 ' + d.loc + ' 에 입고할까요?')) return;
+    call('apiInbound', [pin, d], done('입고 완료. QR 라벨을 인쇄해 붙이세요.', function (res) { go('labels', { items: rollLabels(res.changed) }); }));
+  },
+  color: function () {
+    call('apiAddColor', [pin, { code: $('#code').value, name: $('#name').value, old: $('#old').value }], done('컬러를 추가했습니다.', render));
+  }
+};
+document.addEventListener('submit', function (e) {
+  e.preventDefault();
+  var f = e.target;
+  // 같은 화면에서 다시 보내면 같은 키 → 통신이 끊겨 다시 눌러도 이중 처리되지 않는다
+  f.dataset.key = f.dataset.key || newKey();
+  SUBMIT[f.dataset.form](f.dataset.key);
+});
+document.addEventListener('input', function (e) {
+  if (e.target.id === 'q' || e.target.id === 'all') return drawList();
+  var f = e.target.closest('form');
+  if (f) delete f.dataset.key; // 내용이 바뀌면 새 요청
+});
+document.addEventListener('click', function (e) {
+  var b = e.target.closest('button');
+  if (!b) return;
+  var d = b.dataset, chipBox = b.parentElement.dataset.chips;
+  if (chipBox) {
+    [].forEach.call(b.parentElement.children, function (x) { x.classList.toggle('on', x === b); });
+    document.getElementById(chipBox).value = b.textContent;
+    delete b.closest('form').dataset.key;
+  } else if (b.id === 'reload') { if (D) load(); }
+  else if (b.id === 'logout') { pin = ''; store.set(''); D = null; render(); }
+  else if (d.nav) go(d.nav);
+  else if (d.loc) go('loc', { code: d.loc });
+  else if (d.roll) go('roll', { no: d.roll });
+  else if (d.fill) { $('#yards').value = d.fill; delete b.closest('form').dataset.key; }
+  else if (d.go === 'print') go('labels', { items: rollLabels([page.no]) });
+  else if (d.go) go(d.go, { no: page.no });
+  else if (d.labels) go('labels', { items: d.labels === 'all' ? rollLabels(stock().map(function (r) { return r.no; })) : D.locs.filter(function (l) { return l.active; }).map(function (l) { return { type: 'loc', id: l.code }; }) });
+  else if (d.print) window.print();
+});
+
+/* QR 로 들어온 경우 바로 해당 롤/위치를 연다 */
+function start() {
+  if (BOOT.roll) page = { name: 'roll', no: BOOT.roll };
+  else if (BOOT.loc) page = { name: 'loc', code: BOOT.loc };
+  BOOT.roll = BOOT.loc = '';
+  render();
+}
+pin = store.get();
+render();
+if (pin) load(start);
+</script>
+</body>
+</html>
