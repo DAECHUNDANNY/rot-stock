@@ -58,7 +58,7 @@
 <script>
 var BOOT = (function(){var q=new URLSearchParams(location.search);return {roll:q.get('roll')||'',loc:q.get('loc')||'',url:location.origin+location.pathname,api:'https://script.google.com/macros/s/AKfycbwbPtI82yZ8ns8LQhjRCDW_ChmlGG9CLkm6D_XIWCTJMFu01vTdF327hjlTdUQw2zf6/exec'}})();
 var D = null, pin = '', page = { name: 'map' };
-var TARE_G = 200, G_PER_YD = 200; // 재고 엑셀의 환산식 (g − 200) ÷ 200
+var TARE_G = 200, G_PER_YD = 200; // 지관 1개 200g, 1야드 200g (재고 엑셀의 환산식)
 var store = { get: function () { try { return localStorage.getItem('wmsPin') || ''; } catch (e) { return ''; } },
               set: function (v) { try { localStorage.setItem('wmsPin', v); } catch (e) {} } };
 
@@ -72,21 +72,26 @@ function color(code) { return D.colors.filter(function (c) { return c.code === c
 /* 대천번호(AP, 본사 창고) 오른쪽에 원컬러번호(PE, 공장 지시) 를 함께 보여준다 */
 function codes(code) { var pe = color(code).origNo; return esc(code) + (pe ? ' <span class="pe">' + esc(pe) + '</span>' : ''); }
 function rollCodes(no) { var r = D.rolls.filter(function (x) { return x.no === no; })[0]; return r ? codes(r.color) : ''; }
-function toYards(g) { return Math.max(0, Math.floor((Number(g) - TARE_G) / G_PER_YD)); }
-function weightBox(label) {
-  return '<label>' + label + '</label><input id="gram" type="number" inputmode="numeric" min="0" step="1" placeholder="저울에 잰 g"><div class="muted" id="gmsg" style="margin-top:4px">환산: (g − ' + TARE_G + ') ÷ ' + G_PER_YD + ' · 소수점 아래 버림</div>';
+/* 함께 잰 롤 수만큼 지관 무게를 뺀다 */
+function toYards(g, rolls) { return Math.max(0, Math.floor((Number(g) - TARE_G * (rolls || 1)) / G_PER_YD)); }
+function tubes() { return Math.max(1, Math.floor(Number($('#tubes').value) || 1)); }
+var RULE = '환산: (잰 무게 − 지관 ' + TARE_G + 'g × 개수) ÷ ' + G_PER_YD + ' · 소수점 아래 버림';
+function weightBox(label, single) {
+  return '<div class="row"><div><label>' + label + '</label><input id="gram" type="number" inputmode="numeric" min="0" step="1" placeholder="저울에 잰 g"></div>' +
+    (single ? '<input id="tubes" type="hidden" value="1">' : '<div style="flex:0 0 90px"><label>지관 수</label><input id="tubes" type="number" inputmode="numeric" min="1" step="1" value="1"></div>') +
+    '</div><div class="muted" id="gmsg" style="margin-top:4px">' + RULE + '</div>';
 }
 /* 중량을 넣으면 야드 칸을 채운다. 출고는 '남은 중량' 을 재므로 출고량 = 현재 − 남은 야드 */
 function weigh() {
   var g = $('#gram').value, form = $('#gram').closest('form').dataset.form, msg = $('#gmsg'), target = $(form === 'adjust' ? '#actual' : '#yards');
-  if (g === '') { target.value = ''; msg.textContent = '환산: (g − ' + TARE_G + ') ÷ ' + G_PER_YD + ' · 소수점 아래 버림'; return; }
-  var y = toYards(g);
-  if (form !== 'out') { target.value = y; msg.textContent = g + 'g = ' + y + ' YDS'; return; }
+  if (g === '') { target.value = ''; msg.textContent = RULE; return; }
+  var n = tubes(), y = toYards(g, n), calc = '(' + g + ' − ' + TARE_G * n + ') ÷ ' + G_PER_YD;
+  if (form !== 'out') { target.value = y; msg.textContent = calc + ' = ' + y + ' YDS'; return; }
   var cur = D.rolls.filter(function (x) { return x.no === page.no; })[0].qty, used = Math.round((cur - y) * 100) / 100;
   target.value = used > 0 ? used : '';
   msg.textContent = used > 0 ? '남은 ' + y + ' YDS → 출고 ' + yd(used) + ' YDS' : '남은 ' + y + ' YDS 가 현재 ' + yd(cur) + ' YDS 이상입니다. 무게를 확인하거나 실사 조정을 쓰세요.';
 }
-function weightNote() { var g = $('#gram'); return g && g.value !== '' ? '중량 ' + g.value + 'g' : ''; }
+function weightNote() { var g = $('#gram'); return g && g.value !== '' ? '중량 ' + g.value + 'g(지관 ' + tubes() + ')' : ''; }
 function stock() { return D.rolls.filter(function (r) { return r.qty > 0; }); }
 
 function toast(msg, bad) {
@@ -241,7 +246,7 @@ var PAGES = {
     return '<h2>입고</h2><form class="card" data-form="in"><label>컬러</label><select id="color" required><option value="">선택</option>' +
       list.map(function (c) { return '<option value="' + esc(c.code) + '">' + esc(c.code + (c.origNo ? ' / ' + c.origNo : '') + ' ' + c.name) + '</option>'; }).join('') + '</select>' +
       '<label>위치</label><select id="loc" required><option value="">선택</option>' + locOptions() + '</select>' +
-      weightBox('롤 1개 중량 (g)') + '<div class="row"><div><label>롤당 YDS</label><input id="yards" type="number" inputmode="decimal" step="0.01" min="0.01" required></div><div><label>롤 개수</label><input id="count" type="number" min="1" max="50" value="1" required></div></div>' +
+      weightBox('롤 1개 중량 (g)', true) + '<div class="row"><div><label>롤당 YDS</label><input id="yards" type="number" inputmode="decimal" step="0.01" min="0.01" required></div><div><label>롤 개수</label><input id="count" type="number" min="1" max="50" value="1" required></div></div>' +
       '<label>비고 (선택)</label><input id="note"><button class="btn blue">입고하기</button></form>' +
       (D.user.level >= 3 ? '<form class="card" data-form="color"><b>새 컬러 등록</b><label>컬러코드</label><input id="code" required><label>컬러명</label><input id="name"><label>옛 이름 (선택)</label><input id="old"><button class="btn line">컬러 추가</button></form>' : '');
   },
@@ -331,7 +336,7 @@ document.addEventListener('input', function (e) {
   if (e.target.id === 'q' || e.target.id === 'all') return drawList();
   if (e.target.id === 'sq') return drawStock();
   var f = e.target.closest('form');
-  if (e.target.id === 'gram') weigh();
+  if (e.target.id === 'gram' || (e.target.id === 'tubes' && $('#gram'))) weigh();
   if (f) delete f.dataset.key; // 내용이 바뀌면 새 요청
 });
 document.addEventListener('click', function (e) {
