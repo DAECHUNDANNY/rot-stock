@@ -9,7 +9,11 @@
   *{box-sizing:border-box;margin:0;padding:0}
   body{font-family:"Malgun Gothic",system-ui,sans-serif;background:#f1f5f9;color:#0f172a;font-size:16px;padding-bottom:84px}
   header{background:#0f172a;color:#fff;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;gap:8px}
-  header button{background:none;border:1px solid #475569;color:#e2e8f0;border-radius:6px;padding:6px 10px;font-size:13px}
+  header button{background:none;border:1px solid #475569;color:#e2e8f0;border-radius:6px;padding:6px 10px;font-size:13px;min-height:42px;white-space:nowrap}
+  header strong,#who{white-space:nowrap}
+  @media (max-width:430px){header{padding:8px 10px}#back:not([hidden])+strong{display:none}}
+  #logout{margin-left:12px}
+  .after{font-weight:700;margin-top:8px;min-height:1.4em}.after.bad{color:#b91c1c}
   main{max-width:900px;margin:0 auto;padding:12px}
   h2{font-size:18px;margin:4px 0 10px}
   nav{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid #cbd5e1;display:grid;grid-template-columns:repeat(6,1fr)}
@@ -32,7 +36,7 @@
   .rack{display:grid;gap:0 4px;border:solid #64748b;border-width:0 4px;background:#e2e8f0;padding:0 4px;margin-bottom:14px}
   .rack button{border:0;border-bottom:4px solid #f97316;background:#fff;border-radius:6px 6px 0 0;margin-top:4px;padding:10px 2px;font:inherit;color:inherit}
   .rack button.empty{color:#94a3b8;background:#f8fafc}
-  #toast{position:fixed;left:12px;right:12px;bottom:92px;padding:14px;border-radius:10px;color:#fff;font-weight:700;display:none;z-index:9;text-align:center}
+  #toast{position:fixed;left:12px;right:12px;top:8px;pointer-events:none;padding:14px;border-radius:10px;color:#fff;font-weight:700;display:none;z-index:9;text-align:center}
   #busy{position:fixed;inset:0;background:rgba(255,255,255,.6);display:none;align-items:center;justify-content:center;font-weight:700;z-index:10}
   .pe{display:inline-block;border:1px solid #1d4ed8;color:#1d4ed8;border-radius:4px;padding:0 5px;font-size:.8em;font-weight:700;white-space:nowrap}
   .st{font-size:11px;font-weight:700;border-radius:4px;padding:2px 6px;color:#fff;white-space:nowrap}
@@ -57,7 +61,8 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
 <script>
 var BOOT = (function(){var q=new URLSearchParams(location.search);return {roll:q.get('roll')||'',loc:q.get('loc')||'',url:location.origin+location.pathname,api:'https://script.google.com/macros/s/AKfycbwbPtI82yZ8ns8LQhjRCDW_ChmlGG9CLkm6D_XIWCTJMFu01vTdF327hjlTdUQw2zf6/exec'}})();
-var D = null, pin = '', page = { name: 'map' };
+var D = null, pin = '', page = { name: 'map' }, saving = false;
+var drafts = {}; // 저장 전에 화면을 벗어나도 입력하던 값을 보관 (화면별, 앱을 닫으면 사라짐)
 var TARE_G = 200, G_PER_YD = 200; // 지관 1개 200g, 1야드 200g (재고 엑셀의 환산식)
 var store = { get: function () { try { return localStorage.getItem('wmsPin') || ''; } catch (e) { return ''; } },
               set: function (v) { try { localStorage.setItem('wmsPin', v); } catch (e) {} } };
@@ -100,10 +105,10 @@ function toast(msg, bad) {
   clearTimeout(t.timer); t.timer = setTimeout(function () { t.style.display = 'none'; }, bad ? 6000 : 3500);
 }
 function call(fn, args, ok) {
-  $('#busy').style.display = 'flex';
-  var success = function (res) { $('#busy').style.display = 'none'; ok(res); };
+  $('#busy').style.display = 'flex'; saving = true;
+  var success = function (res) { $('#busy').style.display = 'none'; saving = false; ok(res); };
   var failure = function (e) {
-    $('#busy').style.display = 'none';
+    $('#busy').style.display = 'none'; saving = false;
     var m = String(e.message || e).replace(/^(Error|Exception):\s*/, '');
     toast(m, true);
     if (/PIN/.test(m)) { pin = ''; store.set(''); D = null; render(); }
@@ -121,23 +126,83 @@ function post(fn, args) {
 }
 function load(done) { call('apiLoad', [pin], function (res) { D = res; store.set(pin); (done || render)(); }); }
 /* 화면 이동을 브라우저 방문 기록에 남겨, 휴대폰 '뒤로' 가 앱을 닫지 않고 이전 화면으로 가게 한다 */
-var depth = 0;
-function remember() { try { history.replaceState({ page: page, depth: depth }, ''); } catch (e) {} }
+var depth = 0, prev = ''; // prev: 바로 앞 화면 이름
+function entry() { return { page: page, depth: depth, prev: prev }; }
+function remember() { try { history.replaceState(entry(), ''); } catch (e) {} }
 function go(name, extra) {
   var next = Object.assign({ name: name }, extra || {});
   if (JSON.stringify(next) !== JSON.stringify(page)) {
     remember(); // 지금 화면의 검색어·필터 보관
-    page = next; depth += 1;
-    try { history.pushState({ page: page, depth: depth }, ''); } catch (e) {}
+    prev = page.name; page = next; depth += 1;
+    try { history.pushState(entry(), ''); } catch (e) {}
   }
   render(); window.scrollTo(0, 0);
 }
 /* 저장을 마친 입력 화면은 기록에 남기지 않는다 (뒤로 눌러 같은 입력이 다시 뜨지 않게) */
 function replace(name, extra) { page = Object.assign({ name: name }, extra || {}); remember(); render(); window.scrollTo(0, 0); }
+function isTab(name) { return NAV.some(function (n) { return n[0] === name; }); }
+/* 하단 탭: 탭에서 탭으로는 기록을 쌓지 않아, 뒤로를 한 번 누르면 지도로 돌아간다 */
+function tab(name) {
+  if (page.name === 'map' || !isTab(page.name)) return go(name);
+  if (name === 'map' && prev === 'map') return history.back();
+  replace(name);
+}
 window.addEventListener('popstate', function (e) {
   if (!e.state) return;
-  page = e.state.page; depth = e.state.depth; render(); window.scrollTo(0, 0);
+  if (saving) { // 저장 중에는 화면을 그대로 둔다
+    if (depth !== e.state.depth) history.go(depth - e.state.depth);
+    return;
+  }
+  page = e.state.page; depth = e.state.depth; prev = e.state.prev || ''; render(); window.scrollTo(0, 0);
 });
+
+/* ── 입력 보조 ── */
+function draftKey(form) { return form + ':' + (page.no || ''); }
+function saveDraft(f) {
+  if (!f || f.dataset.form === 'login') return;
+  var v = {};
+  [].forEach.call(f.querySelectorAll('input[id],select[id]'), function (x) { v[x.id] = x.value; });
+  drafts[draftKey(f.dataset.form)] = v;
+}
+function restoreDrafts() {
+  [].forEach.call(document.querySelectorAll('form[data-form]'), function (f) {
+    var v = drafts[draftKey(f.dataset.form)];
+    if (!v) return;
+    Object.keys(v).forEach(function (id) {
+      var x = f.querySelector('#' + id);
+      if (!x) return;
+      x.value = v[id];
+      var box = f.querySelector('[data-chips="' + id + '"]');
+      if (box) [].forEach.call(box.children, function (b) { b.classList.toggle('on', b.textContent === v[id]); });
+    });
+    if (f.querySelector('#gram') && f.querySelector('#gram').value !== '') weigh();
+  });
+}
+/* 저장하기 전에 결과를 미리 보여준다 */
+function preview() {
+  var el = $('#after');
+  if (!el) return;
+  var f = el.closest('form').dataset.form, msg = '', bad = false;
+  if (f === 'in') {
+    var each = Number($('#yards').value), n = Number($('#count').value);
+    if (each > 0 && n > 0) msg = '총 ' + n + '롤 · ' + yd(Math.round(each * n * 100) / 100) + ' YDS 입고';
+  } else {
+    var cur = D.rolls.filter(function (x) { return x.no === page.no; })[0].qty, v = $(f === 'out' ? '#yards' : '#actual').value;
+    if (v !== '') {
+      var diff = Math.round((f === 'out' ? cur - Number(v) : Number(v) - cur) * 100) / 100;
+      if (f === 'adjust') msg = '현재 ' + yd(cur) + ' → ' + yd(v) + ' YDS (' + (diff > 0 ? '+' : '') + yd(diff) + ')';
+      else if (diff < 0) { msg = '현재 ' + yd(cur) + ' YDS 보다 많이 출고할 수 없습니다.'; bad = true; }
+      else msg = '출고 후 남는 수량 ' + yd(diff) + ' YDS' + (diff === 0 ? ' (롤 소진)' : '');
+    }
+  }
+  el.textContent = msg; el.className = 'after' + (bad ? ' bad' : '');
+}
+/* 야드를 직접 정하면, 맞지 않게 된 중량 값과 계산 안내는 지운다 */
+function clearWeight() {
+  var g = $('#gram');
+  if (g && g.value !== '') { g.value = ''; $('#gmsg').textContent = RULE; }
+}
+var AFTER = '<div class="after" id="after" aria-live="polite"></div>';
 
 /* ── 공통 조각 ── */
 function rollItem(r) {
@@ -183,7 +248,7 @@ function drawStock() {
 /* ── 화면 ── */
 var PAGES = {
   stock: function () {
-    return '<h2>재고표 (YDS)</h2><input id="sq" placeholder="대천번호 · 원컬러번호 · 컬러명" value="' + esc(page.q || '') + '"><div class="chips" id="sf" style="margin:8px 0"></div><div id="slist"></div>';
+    return '<h2>재고표 (YDS)</h2><input id="sq" type="search" enterkeyhint="search" placeholder="대천번호 · 원컬러번호 · 컬러명" value="' + esc(page.q || '') + '"><div class="chips" id="sf" style="margin:8px 0"></div><div id="slist"></div>';
   },
   map: function () {
     var racks = [];
@@ -202,11 +267,12 @@ var PAGES = {
   },
   loc: function () {
     var here = stock().filter(function (r) { return r.loc === page.code; });
-    return '<h2>' + esc(page.code) + ' · ' + here.length + '롤 · ' + yd(sum(here)) + ' YDS</h2>' + (here.map(rollItem).join('') || '<div class="card">비어 있습니다.</div>');
+    return '<h2>' + esc(page.code) + ' · ' + here.length + '롤 · ' + yd(sum(here)) + ' YDS</h2>' + (here.map(rollItem).join('') || '<div class="card">비어 있습니다.</div>') +
+      (D.user.level >= 2 ? '<button class="btn line" data-inloc="' + esc(page.code) + '">이 위치에 입고</button>' : '');
   },
   find: function () {
-    return '<input id="q" placeholder="컬러코드 · 컬러명 · 옛 이름 · 롤번호 · 위치" value="' + esc(page.q || '') + '">' +
-      '<label class="row" style="align-items:center"><span><input type="checkbox" id="all" style="width:auto"> 소진 롤 포함</span></label><div id="list"></div>';
+    return '<input id="q" type="search" enterkeyhint="search" placeholder="컬러코드 · 컬러명 · 옛 이름 · 롤번호 · 위치" value="' + esc(page.q || '') + '">' +
+      '<label class="row" style="align-items:center"><span><input type="checkbox" id="all" style="width:auto"' + (page.all ? ' checked' : '') + '> 소진 롤 포함</span></label><div id="list"></div>';
   },
   roll: function () {
     var r = D.rolls.filter(function (x) { return x.no === page.no; })[0];
@@ -228,7 +294,7 @@ var PAGES = {
   out: function () {
     var r = D.rolls.filter(function (x) { return x.no === page.no; })[0];
     return '<h2>출고</h2>' + rollItem(r) + '<form class="card" data-form="out">' + weightBox('자른 뒤 남은 중량 (g)') + '<label>출고 수량 (YDS) — 직접 입력도 가능</label><div class="row"><input id="yards" type="number" inputmode="decimal" step="0.01" min="0.01" required>' +
-      '<button type="button" class="btn line" style="margin:0;flex:0 0 90px" data-fill="' + r.qty + '">전량</button></div><label>사유</label>' + chips('reason', ['판매', '생산 사용', '샘플', '폐기']) +
+      '<button type="button" class="btn line" style="margin:0;flex:0 0 90px" data-fill="' + r.qty + '">전량</button></div>' + AFTER + '<label>사유</label>' + chips('reason', ['판매', '생산 사용', '샘플', '폐기']) +
       '<label>참조번호 (선택)</label><input id="ref"><button class="btn blue">출고하기</button></form>';
   },
   move: function () {
@@ -238,7 +304,7 @@ var PAGES = {
   },
   adjust: function () {
     var r = D.rolls.filter(function (x) { return x.no === page.no; })[0];
-    return '<h2>실사 조정</h2>' + rollItem(r) + '<form class="card" data-form="adjust">' + weightBox('지금 중량 (g)') + '<label>실제 잔량 (YDS)</label><input id="actual" type="number" inputmode="decimal" step="0.01" min="0" required><label>사유</label><input id="reason" required><button class="btn blue">조정하기</button></form>';
+    return '<h2>실사 조정</h2>' + rollItem(r) + '<form class="card" data-form="adjust">' + weightBox('지금 중량 (g)') + '<label>실제 잔량 (YDS)</label><input id="actual" type="number" inputmode="decimal" step="0.01" min="0" required>' + AFTER + '<label>사유</label><input id="reason" required><button class="btn blue">조정하기</button></form>';
   },
   in: function () {
     if (D.user.level < 2) return '<div class="card">입고 권한이 없습니다.</div>';
@@ -246,7 +312,7 @@ var PAGES = {
     return '<h2>입고</h2><form class="card" data-form="in"><label>컬러</label><select id="color" required><option value="">선택</option>' +
       list.map(function (c) { return '<option value="' + esc(c.code) + '">' + esc(c.code + (c.origNo ? ' / ' + c.origNo : '') + ' ' + c.name) + '</option>'; }).join('') + '</select>' +
       '<label>위치</label><select id="loc" required><option value="">선택</option>' + locOptions() + '</select>' +
-      weightBox('롤 1개 중량 (g)', true) + '<div class="row"><div><label>롤당 YDS</label><input id="yards" type="number" inputmode="decimal" step="0.01" min="0.01" required></div><div><label>롤 개수</label><input id="count" type="number" min="1" max="50" value="1" required></div></div>' +
+      weightBox('롤 1개 중량 (g)', true) + '<div class="row"><div><label>롤당 YDS</label><input id="yards" type="number" inputmode="decimal" step="0.01" min="0.01" required></div><div><label>롤 개수</label><input id="count" type="number" min="1" max="50" value="1" required></div></div>' + AFTER +
       '<label>비고 (선택)</label><input id="note"><button class="btn blue">입고하기</button></form>' +
       (D.user.level >= 3 ? '<form class="card" data-form="color"><b>새 컬러 등록</b><label>컬러코드</label><input id="code" required><label>컬러명</label><input id="name"><label>옛 이름 (선택)</label><input id="old"><button class="btn line">컬러 추가</button></form>' : '');
   },
@@ -282,21 +348,28 @@ function render() {
     return;
   }
   $('#view').innerHTML = PAGES[page.name]();
+  if (page.name === 'in' && page.loc && $('#loc')) $('#loc').value = page.loc;
+  restoreDrafts();
+  preview();
   if (page.name === 'find') drawList();
   if (page.name === 'stock') drawStock();
 }
 function drawList() {
   var key = norm($('#q').value), all = $('#all').checked;
   page.q = $('#q').value;
+  page.all = all;
   var rows = (all ? D.rolls : stock()).filter(function (r) {
     var c = color(r.color);
     return !key || [r.no, r.color, c.name, c.old, c.origNo || '', r.loc].some(function (v) { return norm(v).indexOf(key) >= 0; });
   });
-  $('#list').innerHTML = '<p class="muted" style="margin-bottom:8px">' + rows.length + '롤 · ' + yd(sum(rows)) + ' YDS</p>' + rows.slice(0, 200).map(rollItem).join('');
+  $('#list').innerHTML = '<p class="muted" style="margin-bottom:8px">' + rows.length + '롤 · ' + yd(sum(rows)) + ' YDS</p>' + (rows.slice(0, 200).map(rollItem).join('') ||
+    '<div class="card">' + (all ? '해당하는 롤이 없습니다.' : '재고가 있는 롤이 없습니다. 다 쓴 롤까지 보려면 \'소진 롤 포함\'을 체크하세요.') + '</div>') +
+    (rows.length > 200 ? '<div class="muted">200롤까지만 보입니다. 검색어를 더 입력하세요.</div>' : '');
 }
 
 /* ── 이벤트 ── */
-function done(message, next) { return function (res) { D = res; toast(message); next(res); }; }
+function done(message, next) { var key = draftKey(current); return function (res) { D = res; delete drafts[key]; toast(message); next(res); }; }
+var current = ''; // 지금 보내는 입력 화면
 var SUBMIT = {
   login: function () { pin = $('#pin').value.trim(); load(start); },
   out: function (key) {
@@ -330,14 +403,16 @@ document.addEventListener('submit', function (e) {
   var f = e.target;
   // 같은 화면에서 다시 보내면 같은 키 → 통신이 끊겨 다시 눌러도 이중 처리되지 않는다
   f.dataset.key = f.dataset.key || newKey();
-  SUBMIT[f.dataset.form](f.dataset.key);
+  current = f.dataset.form;
+  SUBMIT[current](f.dataset.key);
 });
 document.addEventListener('input', function (e) {
   if (e.target.id === 'q' || e.target.id === 'all') return drawList();
   if (e.target.id === 'sq') return drawStock();
   var f = e.target.closest('form');
   if (e.target.id === 'gram' || (e.target.id === 'tubes' && $('#gram'))) weigh();
-  if (f) delete f.dataset.key; // 내용이 바뀌면 새 요청
+  else if (e.target.id === 'yards' || e.target.id === 'actual') clearWeight();
+  if (f) { delete f.dataset.key; saveDraft(f); preview(); } // 내용이 바뀌면 새 요청
 });
 document.addEventListener('click', function (e) {
   var b = e.target.closest('button');
@@ -347,15 +422,17 @@ document.addEventListener('click', function (e) {
     [].forEach.call(b.parentElement.children, function (x) { x.classList.toggle('on', x === b); });
     document.getElementById(chipBox).value = b.textContent;
     delete b.closest('form').dataset.key;
+    saveDraft(b.closest('form'));
   } else if (d.st !== undefined) { page.st = d.st; drawStock(); }
   else if (d.color) go('find', { q: d.color });
   else if (b.id === 'reload') { if (D) load(); }
   else if (b.id === 'back') { if (depth > 0) history.back(); else replace('map'); }
-  else if (b.id === 'logout') { pin = ''; store.set(''); D = null; render(); }
-  else if (d.nav) go(d.nav);
+  else if (b.id === 'logout') { if (confirm('로그아웃할까요? 다시 쓰려면 PIN 을 입력해야 합니다.')) { pin = ''; store.set(''); D = null; drafts = {}; render(); } }
+  else if (d.nav) tab(d.nav);
+  else if (d.inloc) { if (drafts['in:']) drafts['in:'].loc = d.inloc; go('in', { loc: d.inloc }); }
   else if (d.loc) go('loc', { code: d.loc });
   else if (d.roll) go('roll', { no: d.roll });
-  else if (d.fill) { $('#gram').value = ''; $('#yards').value = d.fill; delete b.closest('form').dataset.key; }
+  else if (d.fill) { clearWeight(); $('#yards').value = d.fill; delete b.closest('form').dataset.key; saveDraft(b.closest('form')); preview(); }
   else if (d.go === 'print') go('labels', { items: rollLabels([page.no]) });
   else if (d.go) go(d.go, { no: page.no });
   else if (d.labels) go('labels', { items: d.labels === 'all' ? rollLabels(stock().map(function (r) { return r.no; })) : D.locs.filter(function (l) { return l.active; }).map(function (l) { return { type: 'loc', id: l.code }; }) });
@@ -364,7 +441,9 @@ document.addEventListener('click', function (e) {
 
 /* QR 로 들어온 경우 바로 해당 롤/위치를 연다 */
 function start() {
-  if (BOOT.roll) page = { name: 'roll', no: BOOT.roll };
+  var kept = history.state;
+  if (kept && kept.page) { page = kept.page; depth = kept.depth; prev = kept.prev || ''; }
+  else if (BOOT.roll) page = { name: 'roll', no: BOOT.roll };
   else if (BOOT.loc) page = { name: 'loc', code: BOOT.loc };
   BOOT.roll = BOOT.loc = '';
   remember();
